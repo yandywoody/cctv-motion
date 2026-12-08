@@ -14,11 +14,11 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import db, detector
+from . import alarms, db, detector
 
 BASE_DIR = db.BASE_DIR
 CONFIG_PATH = BASE_DIR / "config.json"
-DEFAULT_CONFIG = {"host": "0.0.0.0", "port": 8000, "username": "admin", "password": "admin123"}
+DEFAULT_CONFIG = {"host": "0.0.0.0", "port": 8000, "username": "admin", "password": "admin123", "https": False}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("app")
@@ -32,6 +32,7 @@ def load_config():
 
 
 CONFIG = load_config()
+SCHEME = "https" if CONFIG.get("https") else "http"
 _cleanup_stop = threading.Event()
 
 
@@ -41,11 +42,12 @@ async def lifespan(app: FastAPI):
     detector.MANAGER.sync()
     threading.Thread(target=detector.MODEL.get, daemon=True).start()  # load the model in the background
     threading.Thread(target=detector.cleanup_loop, args=(_cleanup_stop,), daemon=True).start()
-    log.info("SERVER READY - open http://localhost:%s in your browser", CONFIG["port"])
+    threading.Thread(target=alarms.poll_loop, args=(_cleanup_stop,), daemon=True).start()
+    log.info("SERVER READY - open %s://localhost:%s in your browser", SCHEME, CONFIG["port"])
     if os.environ.get("OPEN_BROWSER") == "1":
         import webbrowser
 
-        threading.Timer(1.0, webbrowser.open, args=(f"http://localhost:{CONFIG['port']}",)).start()
+        threading.Timer(1.0, webbrowser.open, args=(f"{SCHEME}://localhost:{CONFIG['port']}",)).start()
     yield
     _cleanup_stop.set()
     detector.MANAGER.stop_all()
@@ -82,6 +84,17 @@ class CameraIn(BaseModel):
     cooldown: int = Field(30, ge=0, le=3600)
     min_frames: int = Field(2, ge=1, le=20)
     notify: bool = True
+    alarms: list[int] = []
+    # Crowded detection: only notify/record (and ring the siren) when
+    # >= threshold people are in frame at the same time.
+    crowded_enabled: bool = False
+    crowded_threshold: int = Field(4, ge=2, le=50)
+    # Email notification for this camera (SMTP sender is global, in Settings).
+    email_notify: bool = False
+    email_recipients: str = ""
+    # Telegram bots for this camera (ids from /api/telegram-bots).
+    # Empty = fall back to the legacy global bot / all enabled bots.
+    telegram_bot_ids: list[int] = []
 
 
 class CameraPatch(BaseModel):
@@ -93,6 +106,12 @@ class CameraPatch(BaseModel):
     cooldown: int | None = Field(None, ge=0, le=3600)
     min_frames: int | None = Field(None, ge=1, le=20)
     notify: bool | None = None
+    alarms: list[int] | None = None
+    crowded_enabled: bool | None = None
+    crowded_threshold: int | None = Field(None, ge=2, le=50)
+    email_notify: bool | None = None
+    email_recipients: str | None = None
+    telegram_bot_ids: list[int] | None = None
 
 
 class SourceIn(BaseModel):
@@ -104,6 +123,32 @@ class SettingsIn(BaseModel):
     telegram_token: str | None = None
     telegram_chat_id: str | None = None
     retention_days: int | None = Field(None, ge=1, le=365)
+    # Email (SMTP) sender settings.
+    smtp_host: str | None = None
+    smtp_port: int | None = Field(None, ge=1, le=65535)
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    smtp_sender: str | None = None
+    smtp_use_tls: bool | None = None
+    smtp_use_ssl: bool | None = None
+
+
+class TelegramBotIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    token: str = Field(min_length=1)
+    chat_id: str = ""
+    enabled: bool = True
+
+
+class TelegramBotPatch(BaseModel):
+    name: str | None = None
+    token: str | None = None
+    chat_id: str | None = None
+    enabled: bool | None = None
+
+
+class EmailTestIn(BaseModel):
+    to: str | None = None
 
 
 # ---------------------------------------------------------------- cameras
@@ -176,6 +221,89 @@ async def stream(cid: int, request: Request):
                              headers={"Cache-Control": "no-store"})
 
 
+# ---------------------------------------------------------------- alarm devices
+class AlarmIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    address: str = Field(min_length=1, max_length=200)
+    token: str = ""
+    duration: int = Field(10, ge=1, le=120)
+    enabled: bool = True
+
+
+class AlarmPatch(BaseModel):
+    name: str | None = None
+    address: str | None = None
+    token: str | None = None
+    duration: int | None = Field(None, ge=1, le=120)
+    enabled: bool | None = None
+
+
+class AlarmCheckIn(BaseModel):
+    address: str
+    token: str = ""
+
+
+@app.get("/api/alarms")
+def list_alarms():
+    st = alarms.statuses()
+    out = []
+    for a in db.list_alarms():
+        a["status"] = st.get(a["id"], {"online": None, "error": "" if a["enabled"] else "Disabled"})
+        out.append(a)
+    return out
+
+
+@app.post("/api/alarms")
+def add_alarm(body: AlarmIn):
+    return db.add_alarm(body.model_dump())
+
+
+@app.patch("/api/alarms/{aid}")
+def update_alarm(aid: int, body: AlarmPatch):
+    if not db.get_alarm(aid):
+        raise HTTPException(404, "Alarm not found")
+    a = db.update_alarm(aid, body.model_dump(exclude_none=True))
+    detector.MANAGER.sync()
+    return a
+
+
+@app.delete("/api/alarms/{aid}")
+def delete_alarm(aid: int):
+    db.delete_alarm(aid)
+    detector.MANAGER.sync()  # cameras pick up the unlinked alarm list
+    return {"ok": True}
+
+
+@app.post("/api/alarms/check")
+def check_alarm(body: AlarmCheckIn):
+    ok, msg = alarms.check({"name": "test", "address": body.address, "token": body.token})
+    return {"ok": ok, "message": msg}
+
+
+@app.post("/api/alarms/{aid}/test")
+def test_alarm(aid: int, seconds: int = 3):
+    a = db.get_alarm(aid)
+    if not a:
+        raise HTTPException(404, "Alarm not found")
+    ok, msg = alarms.pulse(a, seconds=max(1, min(seconds, 30)), source="test button")
+    return {"ok": ok, "message": f"Siren on for {seconds} seconds." if ok else msg}
+
+
+@app.post("/api/alarms/{aid}/off")
+def stop_alarm(aid: int):
+    a = db.get_alarm(aid)
+    if not a:
+        raise HTTPException(404, "Alarm not found")
+    ok, msg = alarms.stop(a)
+    return {"ok": ok, "message": "Stopped." if ok else msg}
+
+
+@app.post("/api/alarms/off-all")
+def stop_all_alarms():
+    ok, msg = alarms.stop_all()
+    return {"ok": ok, "message": msg}
+
+
 # ---------------------------------------------------------------- events
 @app.get("/api/events")
 def events(camera_id: int | None = None, date: str | None = None, limit: int = 60, offset: int = 0, after_id: int | None = None):
@@ -218,16 +346,34 @@ def test_telegram():
     return JSONResponse({"ok": ok, "message": msg})
 
 
+@app.post("/api/settings/test-email")
+def test_email(body: EmailTestIn | None = None):
+    """Send a test email using the saved SMTP settings.
+
+    Recipient: the `to` given in the request, else the sender address,
+    else the SMTP login -- so the button works even before any camera
+    has recipients configured.
+    """
+    s = db.get_settings()
+    to = (body.to.strip() if body and body.to else "") or (s.get("smtp_sender") or "").strip() or (s.get("smtp_user") or "").strip()
+    if not to:
+        return JSONResponse({"ok": False, "message": "Enter a test recipient email, or fill in the sender email first."})
+    ok, msg = detector.send_email(
+        s, [to], "[CCTV] Test email notification",
+        "✅ Test email from CCTV Person Detection succeeded.\n\nIf you received this, the SMTP sender settings are correct.",
+    )
+    return JSONResponse({"ok": ok, "message": msg})
+
+
 class TokenIn(BaseModel):
     token: str
 
 
-@app.post("/api/settings/telegram-chats")
-def telegram_chats(body: TokenIn):
-    """Find chats (private/group) that have messaged the bot, so the Chat ID does not need to be looked up manually."""
+def _find_telegram_chats(token):
+    """Shared logic for /telegram-chats: list chats that messaged this bot."""
     import requests
 
-    token = body.token.strip()
+    token = (token or "").strip()
     if not token:
         return {"ok": False, "message": "Enter the Bot Token first.", "chats": []}
     try:
@@ -254,6 +400,56 @@ def telegram_chats(body: TokenIn):
     return {"ok": True, "bot": bot, "message": f"Bot @{bot} found. Choose where to send notifications:", "chats": list(chats.values())}
 
 
+@app.post("/api/settings/telegram-chats")
+def telegram_chats(body: TokenIn):
+    """Find chats (private/group) that have messaged the bot, so the Chat ID does not need to be looked up manually."""
+    return _find_telegram_chats(body.token)
+
+
+# ---------------------------------------------------------------- Telegram bots (multi-account)
+@app.get("/api/telegram-bots")
+def list_telegram_bots():
+    return db.list_telegram_bots()
+
+
+@app.post("/api/telegram-bots")
+def add_telegram_bot(bot: TelegramBotIn):
+    return db.add_telegram_bot(bot.model_dump())
+
+
+@app.patch("/api/telegram-bots/{bid}")
+def update_telegram_bot(bid: int, bot: TelegramBotPatch):
+    if not db.get_telegram_bot(bid):
+        raise HTTPException(404, "Telegram bot not found")
+    return db.update_telegram_bot(bid, bot.model_dump(exclude_none=True))
+
+
+@app.delete("/api/telegram-bots/{bid}")
+def delete_telegram_bot(bid: int):
+    if not db.get_telegram_bot(bid):
+        raise HTTPException(404, "Telegram bot not found")
+    db.delete_telegram_bot(bid)
+    return {"ok": True}
+
+
+@app.post("/api/telegram-bots/{bid}/test")
+def test_telegram_bot(bid: int):
+    bot = db.get_telegram_bot(bid)
+    if not bot:
+        raise HTTPException(404, "Telegram bot not found")
+    ok, msg = detector.send_telegram(bot.get("token"), bot.get("chat_id"),
+                                     f"✅ Test notification from CCTV Person Detection ({bot.get('name')}).")
+    return JSONResponse({"ok": ok, "message": msg})
+
+
+@app.post("/api/telegram-bots/{bid}/chats")
+def telegram_bot_chats(bid: int):
+    bot = db.get_telegram_bot(bid)
+    if not bot:
+        raise HTTPException(404, "Telegram bot not found")
+    return _find_telegram_chats(bot.get("token"))
+
+
 # ---------------------------------------------------------------- web page
 STATIC = BASE_DIR / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -267,8 +463,15 @@ def index():
 def main():
     import uvicorn
 
-    log.info("Dashboard: http://localhost:%s  (login: %s)", CONFIG["port"], CONFIG["username"])
-    uvicorn.run(app, host=CONFIG["host"], port=int(CONFIG["port"]), log_level="warning")
+    ssl_args = {}
+    if CONFIG.get("https"):
+        from .certs import ensure_certificate
+
+        cert, key = ensure_certificate(CONFIG.get("ssl_cert"), CONFIG.get("ssl_key"))
+        ssl_args = {"ssl_certfile": str(cert), "ssl_keyfile": str(key)}
+        log.info("HTTPS enabled (certificate: %s)", cert)
+    log.info("Dashboard: %s://localhost:%s  (login: %s)", SCHEME, CONFIG["port"], CONFIG["username"])
+    uvicorn.run(app, host=CONFIG["host"], port=int(CONFIG["port"]), log_level="warning", **ssl_args)
 
 
 if __name__ == "__main__":

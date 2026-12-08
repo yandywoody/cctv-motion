@@ -2,3 +2,4 @@ ultralytics>=8.4.0
 fastapi>=0.110
 uvicorn[standard]>=0.29
 requests>=2.31
+cryptography>=42

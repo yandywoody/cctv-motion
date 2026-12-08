@@ -12,9 +12,11 @@ os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|stime
 
 import logging
 import platform
+import smtplib
 import threading
 import time
 from datetime import datetime, timedelta
+from email.message import EmailMessage
 from pathlib import Path
 
 import cv2
@@ -29,6 +31,7 @@ PERSON_CLASS = 0  # "person" class in the COCO model
 DISPLAY_FPS = 12
 DISPLAY_MAX_W = 960
 IS_WINDOWS = platform.system() == "Windows"
+IS_MAC = platform.system() == "Darwin"
 
 
 # ---------------------------------------------------------------- AI model
@@ -94,7 +97,12 @@ def open_capture(source: str):
     s = source.strip()
     if s.isdigit():
         idx = int(s)
-        cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW) if IS_WINDOWS else cv2.VideoCapture(idx)
+        if IS_WINDOWS:
+            cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
+        elif IS_MAC:
+            cap = cv2.VideoCapture(idx, cv2.CAP_AVFOUNDATION)
+        else:
+            cap = cv2.VideoCapture(idx)
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
     else:
@@ -184,9 +192,14 @@ def _placeholder(text):
     return cv2.imencode(".jpg", img)[1].tobytes()
 
 
-def send_telegram(token, chat_id, caption, jpg_bytes=None):
-    if not token or not chat_id:
-        return False, "Telegram Bot Token or Chat ID is not set."
+def parse_chat_ids(chat_id):
+    """Chat ID field may hold several IDs separated by commas, spaces or new lines."""
+    import re
+
+    return [c for c in re.split(r"[,\s;]+", str(chat_id or "").strip()) if c]
+
+
+def _send_one(token, chat_id, caption, jpg_bytes):
     try:
         if jpg_bytes:
             r = requests.post(
@@ -202,10 +215,134 @@ def send_telegram(token, chat_id, caption, jpg_bytes=None):
                 timeout=15,
             )
         if r.ok:
-            return True, "Sent."
-        return False, f"Telegram rejected the request: {r.text[:200]}"
+            return True, "sent"
+        try:
+            desc = r.json().get("description", r.text)
+        except Exception:  # noqa: BLE001
+            desc = r.text
+        if "upgraded to a supergroup" in desc:
+            desc += " -> the group's ID changed. Click Find Chat ID again and save the new ID."
+        elif "chat not found" in desc:
+            desc += " -> wrong ID, or the bot is not in that group yet."
+        elif "kicked" in desc or "not a member" in desc:
+            desc += " -> add the bot to the group again."
+        return False, desc[:250]
     except Exception as e:  # noqa: BLE001
-        return False, f"Failed to send to Telegram: {e}"
+        return False, f"cannot reach Telegram ({e})"
+
+
+def send_telegram(token, chat_id, caption, jpg_bytes=None):
+    ids = parse_chat_ids(chat_id)
+    if not token or not ids:
+        return False, "Telegram Bot Token or Chat ID is not set."
+    results = [(cid, *_send_one(token, cid, caption, jpg_bytes)) for cid in ids]
+    failed = [f"{cid}: {msg}" for cid, ok, msg in results if not ok]
+    if not failed:
+        return True, f"Sent to {len(ids)} chat(s): {', '.join(ids)}."
+    sent = len(ids) - len(failed)
+    if failed:
+        log.warning("Telegram send failed: %s", "; ".join(failed))
+    return False, f"Sent to {sent} of {len(ids)} chat(s). Failed — " + " | ".join(failed)
+
+
+def _truthy(v):
+    return str(v or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def telegram_targets(cam, settings):
+    """Telegram destinations for one camera.
+
+    Returns a list of (token, chat_id, bot_name). Bots explicitly assigned
+    to the camera win; if none are assigned, fall back to the legacy
+    single-bot settings (telegram_token / telegram_chat_id) so an old
+    setup keeps working. Each bot's chat_id may itself hold several
+    comma-separated chat IDs -- send_telegram handles that.
+    """
+    targets = []
+    assigned = set(cam.get("telegram_bot_ids") or [])
+    if assigned:
+        for bot in db.list_telegram_bots():
+            if bot["id"] in assigned and bot.get("enabled") and bot.get("token") and bot.get("chat_id"):
+                targets.append((bot["token"], bot["chat_id"], bot.get("name") or f"Bot {bot['id']}"))
+        return targets
+    token, chat_id = (settings.get("telegram_token") or "").strip(), (settings.get("telegram_chat_id") or "").strip()
+    if token and chat_id:
+        targets.append((token, chat_id, "Telegram"))
+    else:
+        # Legacy token exists but was already migrated to telegram_bots:
+        # use every enabled bot as the fallback.
+        for bot in db.list_telegram_bots():
+            if bot.get("enabled") and bot.get("token") and bot.get("chat_id"):
+                targets.append((bot["token"], bot["chat_id"], bot.get("name") or f"Bot {bot['id']}"))
+    return targets
+
+
+def parse_email_recipients(raw):
+    """Split a comma/semicolon/space/newline separated recipient list, keep valid-looking addresses."""
+    out = []
+    for part in (raw or "").replace(";", ",").replace("\n", ",").replace(" ", ",").split(","):
+        addr = part.strip()
+        if addr and "@" in addr and "." in addr.split("@")[-1] and addr not in out:
+            out.append(addr)
+    return out
+
+
+def send_email(settings, recipients, subject, body, jpg_bytes=None):
+    """Send one email via the configured SMTP server. Returns (ok, message)."""
+    host = (settings.get("smtp_host") or "").strip()
+    sender = (settings.get("smtp_sender") or settings.get("smtp_user") or "").strip()
+    if not host:
+        return False, "SMTP host is not set."
+    if not sender:
+        return False, "Sender email is not set."
+    if not recipients:
+        return False, "No email recipient is set for this camera."
+    try:
+        port = int(settings.get("smtp_port") or 587)
+    except ValueError:
+        return False, "SMTP port is invalid."
+    msg = EmailMessage()
+    msg["From"] = sender
+    msg["To"] = ", ".join(recipients)
+    msg["Subject"] = subject
+    msg.set_content(body)
+    if jpg_bytes:
+        msg.add_attachment(jpg_bytes, maintype="image", subtype="jpeg", filename="detection.jpg")
+    try:
+        if _truthy(settings.get("smtp_use_ssl")):
+            server = smtplib.SMTP_SSL(host, port, timeout=15)
+        else:
+            server = smtplib.SMTP(host, port, timeout=15)
+        with server:
+            server.ehlo()
+            if _truthy(settings.get("smtp_use_tls")) and not _truthy(settings.get("smtp_use_ssl")):
+                server.starttls()
+                server.ehlo()
+            user = (settings.get("smtp_user") or "").strip()
+            password = settings.get("smtp_password") or ""
+            if user and password:
+                server.login(user, password)
+            server.send_message(msg)
+        return True, "Sent."
+    except Exception as e:  # noqa: BLE001
+        return False, f"Failed to send email: {e}"
+
+
+def send_all_notifications(cam, caption, subject, jpg_bytes, settings):
+    """Fan out one event to every configured channel for this camera.
+
+    Runs in a background thread; one failing channel must not block the others.
+    """
+    for token, chat_id, name in telegram_targets(cam, settings):
+        ok, msg = send_telegram(token, chat_id, caption, jpg_bytes)
+        if not ok:
+            log.warning("Telegram (%s) failed for camera %s: %s", name, cam.get("name"), msg)
+    if cam.get("email_notify"):
+        recipients = parse_email_recipients(cam.get("email_recipients") or "")
+        if recipients:
+            ok, msg = send_email(settings, recipients, subject, caption, jpg_bytes)
+            if not ok:
+                log.warning("Email failed for camera %s: %s", cam.get("name"), msg)
 
 
 # ---------------------------------------------------------------- camera worker
@@ -345,8 +482,18 @@ class CameraWorker:
                 self.det_fps = n / (now - t0)
                 n, t0 = 0, now
 
+            # Crowded detection (per camera): when enabled, an event is only
+            # created -- and a notification / siren only triggered -- once at
+            # least crowded_threshold people are in frame at the same time.
+            # The live person count above is NOT gated, so the dashboard
+            # still shows 1, 2, 3... people as they walk in.
+            crowded = bool(self.cam.get("crowded_enabled"))
+            threshold = int(self.cam.get("crowded_threshold") or 4)
+            is_crowded = (len(hits) >= threshold) if crowded else True
+
             if (
                 hits
+                and is_crowded
                 and self.consecutive >= int(self.cam["min_frames"])
                 and now - self.last_event >= int(self.cam["cooldown"])
             ):
@@ -354,6 +501,13 @@ class CameraWorker:
                 self._record_event(frame, boxes, zone_px, hits)
 
     def _record_event(self, frame, boxes, zone_px, hits):
+        # Ring the linked network alarms first (fastest response), then save the event
+        try:
+            from . import alarms
+
+            alarms.trigger_for_camera(self.cam)
+        except Exception:  # noqa: BLE001
+            log.exception("alarm trigger error")
         now = datetime.now()
         day_dir = db.SNAP_DIR / now.strftime("%Y-%m-%d")
         day_dir.mkdir(parents=True, exist_ok=True)
@@ -371,15 +525,22 @@ class CameraWorker:
 
         if self.cam.get("notify"):
             s = db.get_settings()
+            crowded = bool(self.cam.get("crowded_enabled"))
+            threshold = int(self.cam.get("crowded_threshold") or 4)
+            title = "👥 Crowded detected" if crowded else "🚨 Person detected"
             caption = (
-                f"🚨 Person detected\n"
+                f"{title}\n"
                 f"Camera: {self.cam['name']}\n"
                 f"Time: {now.strftime('%d-%m-%Y %H:%M:%S')}\n"
                 f"Count: {len(hits)} person(s) (confidence {int(max_conf * 100)}%)"
             )
+            if crowded:
+                caption += f"\nCrowded threshold: {threshold} person(s)"
+            subject = f"[CCTV] {'Crowded' if crowded else 'Person detected'} - {self.cam['name']} ({len(hits)} orang)"
+            # Snapshot of the camera dict: the worker's cam is replaced on sync.
             threading.Thread(
-                target=send_telegram,
-                args=(s.get("telegram_token"), s.get("telegram_chat_id"), caption, _jpeg_small(img)),
+                target=send_all_notifications,
+                args=(dict(self.cam), caption, subject, _jpeg_small(img), s),
                 daemon=True,
             ).start()
 

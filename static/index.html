@@ -106,6 +106,7 @@ input[type=range]{padding:0;accent-color:var(--accent)}
   <nav>
     <button data-tab="live" class="active">Live</button>
     <button data-tab="cams">Cameras</button>
+    <button data-tab="alarms">Alarms</button>
     <button data-tab="events">Events</button>
     <button data-tab="settings">Settings</button>
   </nav>
@@ -119,7 +120,8 @@ input[type=range]{padding:0;accent-color:var(--accent)}
       <div>
         <div class="row" style="margin-bottom:14px">
           <h2 style="margin:0">Live View</h2><span class="spacer"></span>
-          <label class="row" style="margin:0;gap:6px;color:var(--muted)"><input type="checkbox" id="soundOn" checked> Alarm sound</label>
+          <label class="row" style="margin:0;gap:6px;color:var(--muted)"><input type="checkbox" id="soundOn" checked> Browser sound</label>
+          <button class="btn sm danger" id="btnStopAll" onclick="stopAllAlarms()" style="display:none">Stop all sirens</button>
         </div>
         <div class="grid" id="liveGrid"></div>
       </div>
@@ -135,6 +137,16 @@ input[type=range]{padding:0;accent-color:var(--accent)}
     <div class="row" style="margin-bottom:14px"><h2 style="margin:0">Manage Cameras</h2><span class="spacer"></span>
       <button class="btn primary" onclick="openCamForm()">+ Add Camera</button></div>
     <div id="camTable"></div>
+  </section>
+
+  <!-- ALARMS -->
+  <section class="tab" id="tab-alarms">
+    <div class="row" style="margin-bottom:6px"><h2 style="margin:0">Alarm Devices</h2><span class="spacer"></span>
+      <button class="btn" onclick="stopAllAlarms()">Stop all sirens</button>
+      <button class="btn primary" onclick="openAlarmForm()">+ Add Alarm</button></div>
+    <div class="hint" style="margin-bottom:14px">Network sirens (Alarm PoE controller). When a person is detected on a camera, every alarm linked to that camera rings for its duration, then stops by itself. Link alarms to cameras in <b>Cameras → Edit</b>.</div>
+    <div id="alarmTable"></div>
+    <div class="msg" id="alarmMsg"></div>
   </section>
 
   <!-- EVENTS -->
@@ -164,19 +176,42 @@ input[type=range]{padding:0;accent-color:var(--accent)}
       <div class="msg" id="modelMsg"></div>
     </div>
     <div class="card">
-      <b>Telegram Notifications</b>
+      <b>Telegram Accounts (Multi Bot)</b>
+      <div class="hint">Add as many Telegram bots as you need. Each camera can then choose which bot(s) send its notifications — e.g. Bot Gudang for the warehouse camera, Bot Parkir for the parking camera. A bot you already set up before is imported automatically as “Bot Utama”.</div>
       <ol class="hint" style="padding-left:18px;margin:8px 0 0">
         <li>In Telegram, open <b>@BotFather</b> → send <code>/newbot</code> → enter a name, e.g. <i>CCTV Warehouse</i> → enter a username ending in <i>bot</i>, e.g. <i>cctvwarehouse_bot</i>.</li>
-        <li>Copy the <b>token</b> BotFather gives you into the field below.</li>
+        <li>Copy the <b>token</b> BotFather gives you into the form below.</li>
         <li>Open the new bot → press <b>START</b> → send any message. For group notifications: add the bot to the group, then send a message in the group.</li>
-        <li>Click <b>Find Chat ID</b> → choose a chat → <b>Save</b> → <b>Send test</b>.</li>
+        <li>Click <b>Find Chat ID</b> → choose a chat → <b>Save bot</b> → <b>Send test</b>. In a group, if the group doesn't appear, type <code>/start@yourbotname</code> in the group first, then click Find Chat ID again.</li>
+        <li>To notify several chats with one bot (e.g. you + a group), click each one; IDs are added separated by commas. Group IDs start with <b>-</b>.</li>
       </ol>
+      <div id="tgBotList" style="margin-top:12px"></div>
+      <label>Bot name</label><input id="tgBotName" placeholder="e.g. Bot Gudang">
       <label>Bot Token</label><input id="tgToken" placeholder="123456789:AA...">
-      <label>Chat ID</label>
-      <div class="row" style="flex-wrap:nowrap"><input id="tgChat" placeholder="click the button, or enter manually"><button class="btn" style="white-space:nowrap" onclick="findChats()">Find Chat ID</button></div>
+      <label>Chat ID(s) — separate several with commas</label>
+      <div class="row" style="flex-wrap:nowrap"><input id="tgChat" placeholder="e.g. 123456789, -1001234567890"><button class="btn" style="white-space:nowrap" onclick="findChats()">Find Chat ID</button></div>
       <div id="tgChats" style="margin-top:8px"></div>
-      <div class="row" style="margin-top:14px"><button class="btn primary" onclick="saveTelegram()">Save</button><button class="btn" onclick="testTelegram()">Send test</button></div>
+      <div class="row" style="margin-top:14px"><button class="btn primary" onclick="saveTelegramBot()">Save bot</button><button class="btn" onclick="testTelegramBotForm()">Send test</button><button class="btn" onclick="resetTgBotForm()">Cancel edit</button></div>
       <div class="msg" id="tgMsg"></div>
+    </div>
+    <div class="card">
+      <b>Email Notifications (SMTP Sender)</b>
+      <div class="hint">One sender account for the whole app. Each camera then chooses its own recipients (in Edit Camera) and whether email is on for that camera. Works with Gmail (use an App Password), Outlook, or your own mail server.</div>
+      <div class="cols">
+        <div><label>SMTP host</label><input id="smtpHost" placeholder="smtp.gmail.com"></div>
+        <div><label>SMTP port</label><input id="smtpPort" type="number" min="1" max="65535" value="587"></div>
+        <div><label>SMTP username</label><input id="smtpUser" placeholder="you@gmail.com" autocomplete="off"></div>
+        <div><label>SMTP password / App Password</label><input id="smtpPass" type="password" placeholder="••••••••" autocomplete="off"></div>
+      </div>
+      <label>Sender email (From)</label><input id="smtpSender" placeholder="cctv@yourcompany.com — leave empty to use the SMTP username">
+      <div class="row" style="margin-top:10px">
+        <label class="row" style="gap:6px;margin:0"><input type="checkbox" id="smtpTls" checked> Use STARTTLS (port 587)</label>
+        <label class="row" style="gap:6px;margin:0"><input type="checkbox" id="smtpSsl"> Use SSL (port 465)</label>
+      </div>
+      <label>Test recipient</label>
+      <div class="row" style="flex-wrap:nowrap"><input id="emailTestTo" placeholder="your@email.com"><button class="btn" style="white-space:nowrap" onclick="testEmail()">Send test email</button></div>
+      <div class="row" style="margin-top:14px"><button class="btn primary" onclick="saveEmail()">Save email settings</button></div>
+      <div class="msg" id="emailMsg"></div>
     </div>
     <div class="card">
       <b>Storage</b>
@@ -217,14 +252,43 @@ input[type=range]{padding:0;accent-color:var(--accent)}
   <img class="preview" id="testImg" alt="">
   <div class="cols">
     <div><label>Confidence threshold: <b id="confVal">50%</b></label><input type="range" id="cConf" min="20" max="90" value="50" oninput="confVal.textContent=this.value+'%'"><div class="hint">Higher = fewer false alarms, but some detections may be missed.</div></div>
-    <div><label>Time between notifications (seconds)</label><input type="number" id="cCooldown" min="0" value="30"><div class="hint">Prevents one person from triggering many notifications.</div></div>
+    <div><label>Time between alerts (seconds)</label><input type="number" id="cCooldown" min="0" value="30"><div class="hint">Minimum gap between events (Telegram + siren), so one person does not trigger many alerts.</div></div>
     <div><label>Confirmation (consecutive frames)</label><input type="number" id="cMin" min="1" max="20" value="2"><div class="hint">A person must be detected in N consecutive frames before an event is recorded.</div></div>
     <div><label>&nbsp;</label>
       <label class="row" style="gap:8px;margin:6px 0"><input type="checkbox" id="cEnabled" checked> Camera enabled</label>
-      <label class="row" style="gap:8px;margin:6px 0"><input type="checkbox" id="cNotify" checked> Send Telegram notifications</label></div>
+      <label class="row" style="gap:8px;margin:6px 0"><input type="checkbox" id="cNotify" checked> Send notifications</label></div>
   </div>
+  <label>Ring these alarms when a person is detected</label>
+  <div id="cAlarms" class="row" style="gap:6px 18px"></div>
+  <label style="margin-top:16px"><b style="color:var(--text)">Crowded detection</b></label>
+  <label class="row" style="gap:8px;margin:6px 0"><input type="checkbox" id="cCrowded"> Only notify when crowded</label>
+  <div class="cols">
+    <div><label>People counted as crowded</label><input type="number" id="cCrowdedThreshold" min="2" max="50" value="4"><div class="hint">Default 4. No event, notification, or siren is triggered until this many people are in frame at the same time. The live count still shows every person.</div></div>
+  </div>
+  <label style="margin-top:16px"><b style="color:var(--text)">Notification channels for this camera</b></label>
+  <div class="hint">Tick the Telegram bot(s) that should send this camera's alerts. Leave all unticked to use the default bot(s). Email uses the SMTP sender in Settings.</div>
+  <div id="cTgBots" style="margin-top:6px"></div>
+  <label class="row" style="gap:8px;margin:10px 0 0"><input type="checkbox" id="cEmailNotify"> Send email notifications</label>
+  <label>Email recipients (comma separated)</label><input id="cEmailRecipients" placeholder="security@company.com, manager@company.com">
   <div class="row" style="margin-top:18px"><span class="spacer"></span><button class="btn" onclick="closeModal('camModal')">Cancel</button><button class="btn primary" onclick="saveCam()">Save</button></div>
   <div class="msg bad" id="camErr"></div>
+</div></div>
+
+<!-- alarm form modal -->
+<div class="modal" id="alarmModal"><div class="box">
+  <h3 id="alarmFormTitle">Add Alarm</h3>
+  <div class="hint">Values must match the device program (.ino): the static IP and <code>TOKEN</code>.</div>
+  <label>Alarm name</label><input id="aName" placeholder="e.g. Siren Back Gate">
+  <div class="cols">
+    <div><label>Device IP address</label><input id="aAddr" placeholder="e.g. 10.8.137.99"></div>
+    <div><label>Token</label><input id="aToken" type="password" placeholder="same as TOKEN in the .ino"></div>
+    <div><label>Ring duration (seconds)</label><input id="aDur" type="number" min="1" max="120" value="10"><div class="hint">The siren stops by itself after this time (max 120).</div></div>
+    <div><label>&nbsp;</label><label class="row" style="gap:8px;margin:6px 0"><input type="checkbox" id="aEnabled" checked> Alarm enabled</label></div>
+  </div>
+  <div class="row" style="margin-top:10px"><button class="btn" id="btnAlarmCheck" onclick="checkAlarm()">Test Connection</button><span class="msg" id="aCheckMsg" style="margin:0"></span></div>
+  <div class="hint">Test Connection only makes the small buzzer beep once; the siren stays quiet.</div>
+  <div class="row" style="margin-top:18px"><span class="spacer"></span><button class="btn" onclick="closeModal('alarmModal')">Cancel</button><button class="btn primary" id="btnAlarmSave" onclick="saveAlarm()">Save</button></div>
+  <div class="msg bad" id="alarmErr"></div>
 </div></div>
 
 <!-- zone modal -->
@@ -253,8 +317,15 @@ input[type=range]{padding:0;accent-color:var(--accent)}
 <script>
 const $ = s => document.querySelector(s);
 const api = async (url, opt = {}) => {
-  const r = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opt,
-    body: opt.body ? JSON.stringify(opt.body) : undefined });
+  // Never wait forever: abort after 30 s and show an error instead of an endless spinner
+  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), opt.timeout || 30000);
+  let r;
+  try {
+    r = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opt, signal: ctl.signal,
+      body: opt.body ? JSON.stringify(opt.body) : undefined });
+  } catch (e) {
+    throw new Error(e.name === 'AbortError' ? 'The server did not respond in time. Check that the app is running, then try again.' : 'Cannot reach the server: ' + e.message);
+  } finally { clearTimeout(timer); }
   if (!r.ok) { let t = await r.text(); try { const j = JSON.parse(t); t = j.detail ? (typeof j.detail === 'string' ? j.detail : j.detail.map(d => d.msg).join(', ')) : t } catch {} throw new Error(t) }
   return r.json();
 };
@@ -262,15 +333,32 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const maskSrc = s => s.replace(/(\/\/[^:@\/]+:)[^@]+@/, '$1•••@');
 const fmtTime = ts => { const [d, t] = ts.split(' '); const [y, m, dd] = d.split('-'); return `${dd}/${m}/${y} ${t}` };
 
-let cams = [], lastEventId = 0, firstPoll = true;
+let cams = [], alarms = [], lastEventId = 0, firstPoll = true;
 
 /* ---- tabs ---- */
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+/* Live image: fetch one JPEG at a time instead of an endless MJPEG stream.
+   An endless stream holds a browser connection open; browsers allow only ~6 per server,
+   so a few open tabs/streams made Save and other buttons wait forever. */
+function startFeed(img) {
+  img.dataset.running = '1';
+  const id = img.dataset.cam;
+  const next = (delay) => setTimeout(() => {
+    if (!img.isConnected) return;                       // tile removed: stop
+    if (document.hidden || !$('#tab-live').classList.contains('active')) return next(500);
+    img.src = `/api/cameras/${id}/frame.jpg?t=${Date.now()}`;
+  }, delay);
+  img.onload = () => next(80);
+  img.onerror = () => next(1500);
+  next(0);
+}
+
 function showTab(t) {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + t));
   if (t === 'live') renderLive(true);
   if (t === 'cams') renderCamTable();
+  if (t === 'alarms') loadAlarms().then(renderAlarms).catch(() => {});
   if (t === 'events') loadEvents(true);
   if (t === 'settings') loadSettings();
 }
@@ -295,10 +383,11 @@ function renderLive(rebuild) {
     grid.innerHTML = active.map(c => `
       <div class="tile" id="tile-${c.id}">
         <div class="bar"><b>${esc(c.name)}</b><span id="st-${c.id}">${statusBadge(c)}</span><span class="persons" id="pp-${c.id}"></span></div>
-        <img src="/api/cameras/${c.id}/stream?t=${Date.now()}" alt="${esc(c.name)}">
+        <img class="feed" data-cam="${c.id}" alt="${esc(c.name)}">
         <div class="foot" id="ft-${c.id}"></div>
       </div>`).join('');
   }
+  grid.querySelectorAll('img.feed:not([data-running])').forEach(startFeed);
   active.forEach(c => {
     const s = c.status || {};
     $('#st-' + c.id).innerHTML = statusBadge(c);
@@ -319,7 +408,7 @@ function renderCamTable() {
   if (!cams.length) { $('#camTable').innerHTML = '<div class="empty">No cameras yet. Click <b>+ Add Camera</b>. For a quick test, choose "Laptop / USB webcam".</div>'; return; }
   $('#camTable').innerHTML = `<table><thead><tr><th>Name</th><th>Source</th><th>Status</th><th>Zone</th><th style="text-align:right">Actions</th></tr></thead><tbody>
     ${cams.map(c => `<tr>
-      <td><b>${esc(c.name)}</b><br><small class="muted">Threshold ${Math.round(c.conf * 100)}% · interval ${c.cooldown}s</small></td>
+      <td><b>${esc(c.name)}</b><br><small class="muted">Threshold ${Math.round(c.conf * 100)}% · interval ${c.cooldown}s${c.crowded_enabled ? ` · 👥 crowded ≥ ${c.crowded_threshold}` : ''}${c.email_notify ? ' · ✉ email' : ''}${alarmNames(c)}</small></td>
       <td><code>${esc(maskSrc(c.source))}</code></td>
       <td>${statusBadge(c)}</td>
       <td>${c.zone.length >= 3 ? c.zone.length + ' points' : '<span class="muted">Whole view</span>'}</td>
@@ -371,6 +460,15 @@ function openCamForm(id) {
   $('#cMin').value = c ? c.min_frames : 2;
   $('#cEnabled').checked = c ? c.enabled : true;
   $('#cNotify').checked = c ? c.notify : true;
+  $('#cCrowded').checked = c ? !!c.crowded_enabled : false;
+  $('#cCrowdedThreshold').value = c ? (c.crowded_threshold || 4) : 4;
+  $('#cEmailNotify').checked = c ? !!c.email_notify : false;
+  $('#cEmailRecipients').value = c ? (c.email_recipients || '') : '';
+  renderCamTgBots(c ? (c.telegram_bot_ids || []) : []);
+  const linked = c ? (c.alarms || []) : alarms.filter(a => a.enabled).map(a => a.id);
+  $('#cAlarms').innerHTML = alarms.length
+    ? alarms.map(a => `<label class="row" style="gap:8px;margin:4px 0"><input type="checkbox" class="cAlarm" value="${a.id}" ${linked.includes(a.id) ? 'checked' : ''}> ${esc(a.name)}${a.enabled ? '' : ' <span class="muted">(disabled)</span>'}</label>`).join('')
+    : '<span class="hint">No alarm devices yet. Add one in the <b>Alarms</b> tab.</span>';
   $('#testMsg').textContent = ''; $('#testImg').style.display = 'none'; $('#camErr').textContent = '';
   openModal('camModal');
 }
@@ -393,19 +491,115 @@ async function saveCam() {
     name: $('#cName').value.trim(), source: $('#cSource').value.trim(),
     conf: $('#cConf').value / 100, cooldown: +$('#cCooldown').value, min_frames: +$('#cMin').value,
     enabled: $('#cEnabled').checked, notify: $('#cNotify').checked,
+    alarms: [...document.querySelectorAll('.cAlarm:checked')].map(x => +x.value),
+    crowded_enabled: $('#cCrowded').checked,
+    crowded_threshold: Math.max(2, Math.min(50, +$('#cCrowdedThreshold').value || 4)),
+    email_notify: $('#cEmailNotify').checked,
+    email_recipients: $('#cEmailRecipients').value.trim(),
+    telegram_bot_ids: [...document.querySelectorAll('#cTgBots input[type=checkbox]:checked')].map(x => +x.value),
   };
   if (!body.name || !body.source) { $('#camErr').textContent = 'Name and source are required.'; return; }
+  const btn = $('#camModal .btn.primary'); btn.disabled = true; btn.textContent = 'Saving…'; $('#camErr').textContent = '';
   try {
-    if (editId) await api('/api/cameras/' + editId, { method: 'PATCH', body });
-    else await api('/api/cameras', { method: 'POST', body });
-    closeModal('camModal'); await refresh(true);
+    if (editId) await api('/api/cameras/' + editId, { method: 'PATCH', body, timeout: 15000 });
+    else await api('/api/cameras', { method: 'POST', body, timeout: 15000 });
+    closeModal('camModal'); refresh(true);
   } catch (e) { $('#camErr').textContent = e.message; }
+  finally { btn.disabled = false; btn.textContent = 'Save'; }
 }
 
 async function delCam(id) {
   const c = cams.find(x => x.id === id);
   if (!confirm(`Delete camera "${c.name}"? Its event history will be kept.`)) return;
   await api('/api/cameras/' + id, { method: 'DELETE' }); await refresh(true);
+}
+
+/* ---- alarm devices ---- */
+async function loadAlarms() { alarms = await api('/api/alarms'); $('#btnStopAll').style.display = alarms.length ? '' : 'none'; }
+function alarmNames(c) {
+  const n = (c.alarms || []).map(id => alarms.find(a => a.id === id)).filter(Boolean).map(a => a.name);
+  return n.length ? ' · alarms: ' + esc(n.join(', ')) : '';
+}
+function alarmBadge(a) {
+  if (!a.enabled) return '<span class="badge">Disabled</span>';
+  const s = a.status || {};
+  if (s.online === null || s.online === undefined) return '<span class="badge warn">Checking…</span>';
+  if (!s.online) return `<span class="badge bad" title="${esc(s.error)}">Offline</span>`;
+  if (s.ringing) return `<span class="badge bad">Ringing ${Math.ceil((s.remaining_ms || 0) / 1000)}s</span>`;
+  return '<span class="badge ok">Online</span>';
+}
+function renderAlarms() {
+  if (!alarms.length) { $('#alarmTable').innerHTML = '<div class="empty">No alarm devices yet. Click <b>+ Add Alarm</b> and enter the IP and token from the device program.</div>'; return; }
+  const usedBy = id => cams.filter(c => (c.alarms || []).includes(id)).map(c => c.name);
+  $('#alarmTable').innerHTML = `<table><thead><tr><th>Name</th><th>Address</th><th>Status</th><th>Cameras</th><th style="text-align:right">Actions</th></tr></thead><tbody>
+    ${alarms.map(a => `<tr>
+      <td><b>${esc(a.name)}</b><br><small class="muted">Rings ${a.duration}s${a.status && a.status.device ? ' · ' + esc(a.status.device) : ''}</small></td>
+      <td><code>${esc(a.address)}</code></td>
+      <td>${alarmBadge(a)}${a.status && !a.status.online && a.status.error ? `<br><small style="color:#ff8b8e">${esc(a.status.error)}</small>` : ''}</td>
+      <td>${usedBy(a.id).length ? esc(usedBy(a.id).join(', ')) : '<span class="muted">Not linked</span>'}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn sm" onclick="testAlarm(${a.id})" ${a.enabled ? '' : 'disabled'}>Test 3s</button>
+        <button class="btn sm" onclick="stopAlarm(${a.id})">Stop</button>
+        <button class="btn sm" onclick="openAlarmForm(${a.id})">Edit</button>
+        <button class="btn sm danger" onclick="delAlarm(${a.id})">Delete</button></td></tr>`).join('')}
+  </tbody></table>`;
+}
+let editAlarmId = null;
+function openAlarmForm(id) {
+  editAlarmId = id || null;
+  const a = id ? alarms.find(x => x.id === id) : null;
+  $('#alarmFormTitle').textContent = a ? 'Edit Alarm' : 'Add Alarm';
+  $('#aName').value = a ? a.name : (alarms.length ? '' : 'Siren 1');
+  $('#aAddr').value = a ? a.address : ''; $('#aToken').value = a ? a.token : '';
+  $('#aDur').value = a ? a.duration : 10; $('#aEnabled').checked = a ? a.enabled : true;
+  $('#aCheckMsg').textContent = ''; $('#alarmErr').textContent = '';
+  openModal('alarmModal');
+}
+async function checkAlarm() {
+  const addr = $('#aAddr').value.trim();
+  if (!addr) { $('#aCheckMsg').className = 'msg bad'; $('#aCheckMsg').textContent = 'Enter the IP address first.'; return; }
+  $('#btnAlarmCheck').disabled = true; $('#aCheckMsg').className = 'msg'; $('#aCheckMsg').textContent = 'Connecting…';
+  try {
+    const r = await api('/api/alarms/check', { method: 'POST', body: { address: addr, token: $('#aToken').value } });
+    $('#aCheckMsg').className = 'msg ' + (r.ok ? 'ok' : 'bad'); $('#aCheckMsg').textContent = r.message;
+  } catch (e) { $('#aCheckMsg').className = 'msg bad'; $('#aCheckMsg').textContent = e.message; }
+  $('#btnAlarmCheck').disabled = false;
+}
+async function saveAlarm() {
+  const body = { name: $('#aName').value.trim(), address: $('#aAddr').value.trim(), token: $('#aToken').value,
+                 duration: +$('#aDur').value || 10, enabled: $('#aEnabled').checked };
+  if (!body.name || !body.address) { $('#alarmErr').textContent = 'Name and IP address are required.'; return; }
+  const btn = $('#btnAlarmSave'); btn.disabled = true; btn.textContent = 'Saving…';
+  try {
+    if (editAlarmId) await api('/api/alarms/' + editAlarmId, { method: 'PATCH', body, timeout: 15000 });
+    else {
+      const a = await api('/api/alarms', { method: 'POST', body, timeout: 15000 });
+      // first alarm: link it to every camera automatically
+      if (!alarms.length) for (const c of cams) await api('/api/cameras/' + c.id, { method: 'PATCH', body: { alarms: [...(c.alarms || []), a.id] } });
+    }
+    closeModal('alarmModal'); await refresh(false); await loadAlarms(); renderAlarms();
+  } catch (e) { $('#alarmErr').textContent = e.message; }
+  finally { btn.disabled = false; btn.textContent = 'Save'; }
+}
+async function delAlarm(id) {
+  const a = alarms.find(x => x.id === id);
+  if (!confirm(`Delete alarm "${a.name}"? It will be unlinked from all cameras.`)) return;
+  await api('/api/alarms/' + id, { method: 'DELETE' }); await refresh(false); await loadAlarms(); renderAlarms();
+}
+function alarmMsg(ok, text) { const m = $('#alarmMsg'); m.className = 'msg ' + (ok ? 'ok' : 'bad'); m.textContent = text; }
+async function testAlarm(id) {
+  try { const r = await api(`/api/alarms/${id}/test?seconds=3`, { method: 'POST' }); alarmMsg(r.ok, r.message); }
+  catch (e) { alarmMsg(false, e.message); }
+  loadAlarms().then(renderAlarms).catch(() => {});
+}
+async function stopAlarm(id) {
+  try { const r = await api(`/api/alarms/${id}/off`, { method: 'POST' }); alarmMsg(r.ok, r.message); }
+  catch (e) { alarmMsg(false, e.message); }
+  loadAlarms().then(renderAlarms).catch(() => {});
+}
+async function stopAllAlarms() {
+  try { const r = await api('/api/alarms/off-all', { method: 'POST' }); alarmMsg(r.ok, r.message); toast(r.ok ? 'All sirens stopped.' : r.message); }
+  catch (e) { toast(e.message); }
 }
 
 /* ---- zone ---- */
@@ -475,12 +669,45 @@ async function pollEvents() {
 }
 
 /* ---- settings ---- */
+let tgBots = [];
+async function loadTgBots() {
+  try { tgBots = await api('/api/telegram-bots'); } catch { tgBots = []; }
+  renderTgBotList();
+}
+function renderTgBotList() {
+  const box = $('#tgBotList');
+  if (!box) return;
+  box.innerHTML = tgBots.length ? tgBots.map(b => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--line)">
+      <b>${esc(b.name)}</b><span class="muted">chat ${esc(b.chat_id || '—')}</span>
+      <span class="badge ${b.enabled ? 'ok' : ''}">${b.enabled ? 'Enabled' : 'Disabled'}</span><span class="spacer"></span>
+      <button class="btn sm" onclick="toggleTgBot(${b.id}, ${!b.enabled})">${b.enabled ? 'Disable' : 'Enable'}</button>
+      <button class="btn sm" onclick="editTgBot(${b.id})">Edit</button>
+      <button class="btn sm" onclick="testTgBot(${b.id})">Send test</button>
+      <button class="btn sm danger" onclick="delTgBot(${b.id})">Delete</button></div>`).join('')
+    : '<div class="muted" style="padding:8px 0">No Telegram bot yet. Add one below.</div>';
+}
+function renderCamTgBots(selected) {
+  const box = $('#cTgBots');
+  if (!box) return;
+  const sel = new Set((selected || []).map(Number));
+  box.innerHTML = tgBots.length ? tgBots.map(b => `<label class="row" style="gap:8px;margin:4px 0"><input type="checkbox" value="${b.id}" ${sel.has(b.id) ? 'checked' : ''} ${b.enabled ? '' : 'disabled'}> ${esc(b.name)} <span class="muted">(${esc(b.chat_id || 'no chat')}${b.enabled ? '' : ' · disabled'})</span></label>`).join('')
+    : '<div class="muted">No Telegram bot configured yet — add one in Settings first, or leave this empty to use the default bot.</div>';
+}
 async function loadSettings() {
   const s = await api('/api/settings');
   document.querySelectorAll('#modelSeg button').forEach(b => b.classList.toggle('active', b.dataset.model === s.model));
   $('#modelMsg').className = 'msg ' + (s.model_error ? 'bad' : 'ok');
   $('#modelMsg').textContent = s.model_error || (s.model_loaded === s.model ? `Active model: ${s.model_loaded}` : `Loading ${s.model}…`);
-  $('#tgToken').value = s.telegram_token; $('#tgChat').value = s.telegram_chat_id; $('#retention').value = s.retention_days;
+  $('#retention').value = s.retention_days;
+  // Email (SMTP) sender
+  $('#smtpHost').value = s.smtp_host || '';
+  $('#smtpPort').value = s.smtp_port || 587;
+  $('#smtpUser').value = s.smtp_user || '';
+  if (s.smtp_password) $('#smtpPass').value = s.smtp_password;
+  $('#smtpSender').value = s.smtp_sender || '';
+  $('#smtpTls').checked = String(s.smtp_use_tls) === '1' || String(s.smtp_use_tls) === 'True';
+  $('#smtpSsl').checked = String(s.smtp_use_ssl) === '1' || String(s.smtp_use_ssl) === 'True';
+  await loadTgBots();
 }
 document.querySelectorAll('#modelSeg button').forEach(b => b.onclick = async () => {
   await api('/api/settings', { method: 'POST', body: { model: b.dataset.model } });
@@ -488,9 +715,50 @@ document.querySelectorAll('#modelSeg button').forEach(b => b.onclick = async () 
   document.querySelectorAll('#modelSeg button').forEach(x => x.classList.toggle('active', x === b));
   setTimeout(loadSettings, 5000);
 });
-async function saveTelegram() {
-  await api('/api/settings', { method: 'POST', body: { telegram_token: $('#tgToken').value.trim(), telegram_chat_id: $('#tgChat').value.trim() } });
-  $('#tgMsg').className = 'msg ok'; $('#tgMsg').textContent = 'Saved.';
+/* ---- Telegram bots (multi-account) ---- */
+let tgEditId = null;
+function resetTgBotForm() {
+  tgEditId = null;
+  $('#tgBotName').value = ''; $('#tgToken').value = ''; $('#tgChat').value = ''; $('#tgChats').innerHTML = '';
+  $('#tgMsg').textContent = '';
+}
+async function saveTelegramBot() {
+  const body = { name: $('#tgBotName').value.trim() || 'Bot Telegram', token: $('#tgToken').value.trim(), chat_id: $('#tgChat').value.trim() };
+  if (!body.token) { $('#tgMsg').className = 'msg bad'; $('#tgMsg').textContent = 'Enter the Bot Token first.'; return; }
+  try {
+    if (tgEditId) await api('/api/telegram-bots/' + tgEditId, { method: 'PATCH', body });
+    else await api('/api/telegram-bots', { method: 'POST', body });
+    $('#tgMsg').className = 'msg ok'; $('#tgMsg').textContent = 'Bot saved.';
+    resetTgBotForm(); await loadTgBots();
+  } catch (e) { $('#tgMsg').className = 'msg bad'; $('#tgMsg').textContent = e.message; }
+}
+function editTgBot(id) {
+  const b = tgBots.find(x => x.id === id); if (!b) return;
+  tgEditId = id; $('#tgBotName').value = b.name; $('#tgToken').value = b.token; $('#tgChat').value = b.chat_id || '';
+  $('#tgMsg').className = 'msg'; $('#tgMsg').textContent = `Editing ${b.name}. Change the fields, then click Save bot.`;
+}
+async function toggleTgBot(id, enabled) {
+  await api('/api/telegram-bots/' + id, { method: 'PATCH', body: { enabled } });
+  await loadTgBots();
+}
+async function delTgBot(id) {
+  const b = tgBots.find(x => x.id === id);
+  if (!confirm(`Delete Telegram bot "${b ? b.name : id}"? Cameras using it will fall back to the default bot.`)) return;
+  await api('/api/telegram-bots/' + id, { method: 'DELETE' });
+  await loadTgBots();
+}
+async function testTgBot(id) {
+  $('#tgMsg').className = 'msg'; $('#tgMsg').textContent = 'Sending…';
+  const r = await api('/api/telegram-bots/' + id + '/test', { method: 'POST' });
+  $('#tgMsg').className = 'msg ' + (r.ok ? 'ok' : 'bad'); $('#tgMsg').textContent = r.message;
+}
+async function testTelegramBotForm() {
+  // Test the bot currently in the form (saved or not yet saved).
+  if (tgEditId) { await testTgBot(tgEditId); return; }
+  if (!$('#tgToken').value.trim() || !$('#tgChat').value.trim()) { $('#tgMsg').className = 'msg bad'; $('#tgMsg').textContent = 'Fill in the token and chat ID first, or save the bot and use its Send test button.'; return; }
+  await saveTelegramBot();
+  const saved = tgBots[tgBots.length - 1];
+  if (saved) await testTgBot(saved.id);
 }
 async function findChats() {
   const box = $('#tgChats');
@@ -504,13 +772,31 @@ async function findChats() {
   } catch (e) { box.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
 }
 function pickChat(id) {
-  $('#tgChat').value = id;
-  $('#tgMsg').className = 'msg ok'; $('#tgMsg').textContent = `Chat ID ${id} selected. Click Save, then Send test.`;
+  const ids = $('#tgChat').value.split(/[,\s;]+/).filter(Boolean);
+  if (!ids.includes(id)) ids.push(id);
+  $('#tgChat').value = ids.join(', ');
+  $('#tgMsg').className = 'msg ok'; $('#tgMsg').textContent = `Chat ID ${id} added (${ids.length} total). Click Save bot, then Send test.`;
 }
-async function testTelegram() {
-  await saveTelegram(); $('#tgMsg').className = 'msg'; $('#tgMsg').textContent = 'Sending…';
-  const r = await api('/api/settings/test-telegram', { method: 'POST' });
-  $('#tgMsg').className = 'msg ' + (r.ok ? 'ok' : 'bad'); $('#tgMsg').textContent = r.message;
+/* ---- Email (SMTP) ---- */
+async function saveEmail() {
+  const body = {
+    smtp_host: $('#smtpHost').value.trim(), smtp_port: +$('#smtpPort').value || 587,
+    smtp_user: $('#smtpUser').value.trim(), smtp_sender: $('#smtpSender').value.trim(),
+    smtp_use_tls: $('#smtpTls').checked, smtp_use_ssl: $('#smtpSsl').checked,
+  };
+  if ($('#smtpPass').value) body.smtp_password = $('#smtpPass').value;
+  try {
+    await api('/api/settings', { method: 'POST', body });
+    $('#emailMsg').className = 'msg ok'; $('#emailMsg').textContent = 'Email settings saved.';
+  } catch (e) { $('#emailMsg').className = 'msg bad'; $('#emailMsg').textContent = e.message; }
+}
+async function testEmail() {
+  await saveEmail();
+  $('#emailMsg').className = 'msg'; $('#emailMsg').textContent = 'Sending test email…';
+  try {
+    const r = await api('/api/settings/test-email', { method: 'POST', body: { to: $('#emailTestTo').value.trim() } });
+    $('#emailMsg').className = 'msg ' + (r.ok ? 'ok' : 'bad'); $('#emailMsg').textContent = r.message;
+  } catch (e) { $('#emailMsg').className = 'msg bad'; $('#emailMsg').textContent = e.message; }
 }
 async function saveRetention() {
   await api('/api/settings', { method: 'POST', body: { retention_days: +$('#retention').value } });
@@ -532,8 +818,11 @@ async function refresh(rebuild) {
   try { await loadCams(); } catch { return; }
   if ($('#tab-live').classList.contains('active')) renderLive(rebuild);
   if ($('#tab-cams').classList.contains('active')) renderCamTable();
+  if ($('#tab-alarms').classList.contains('active')) { try { await loadAlarms(); renderAlarms(); } catch {} }
 }
 (async () => {
+  try { await loadAlarms(); } catch {}
+  try { await loadTgBots(); } catch {}
   await refresh(true);
   if (!cams.length) { showTab('cams'); }
   pollEvents(); setInterval(() => { refresh(false); pollEvents().catch(() => {}); }, 2500);
