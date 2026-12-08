@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CCTV Person Detection</title>
+<style>
+:root{
+  --bg:#0e1116; --panel:#161b22; --panel2:#1c232c; --line:#2a323d; --text:#e6edf3; --muted:#8b97a5;
+  --accent:#ff8c1a; --ok:#2fbf5b; --bad:#e5484d; --warn:#f5b942; --radius:10px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
+header{display:flex;align-items:center;gap:20px;padding:0 20px;height:56px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:.2px;white-space:nowrap}
+.brand .dot{width:10px;height:10px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 4px rgba(255,140,26,.18)}
+nav{display:flex;gap:4px;overflow-x:auto}
+nav button{background:none;border:0;color:var(--muted);padding:8px 14px;border-radius:8px;cursor:pointer;font:inherit;white-space:nowrap}
+nav button.active{background:var(--panel2);color:var(--text)}
+nav button:hover{color:var(--text)}
+.clock{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+main{padding:20px;max-width:1500px;margin:0 auto}
+.tab{display:none}.tab.active{display:block}
+h2{font-size:18px;margin:0 0 14px;font-weight:600}
+.muted{color:var(--muted)}
+.btn{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 14px;cursor:pointer;font:inherit}
+.btn:hover{border-color:#3a4552}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#1a1001;font-weight:600}
+.btn.danger{color:#ff8b8e}
+.btn.sm{padding:5px 10px;font-size:13px}
+.btn:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.spacer{flex:1}
+
+/* live */
+.live-wrap{display:grid;grid-template-columns:1fr 320px;gap:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.tile.alert{border-color:var(--bad);box-shadow:0 0 0 2px rgba(229,72,77,.35)}
+.tile .bar{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line)}
+.tile .bar b{font-weight:600}
+.tile img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#000}
+.tile .foot{display:flex;gap:14px;padding:8px 12px;color:var(--muted);font-size:12.5px}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--panel2);color:var(--muted)}
+.badge::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.badge.ok{color:var(--ok)}.badge.bad{color:var(--bad)}.badge.warn{color:var(--warn)}
+.persons{margin-left:auto;font-weight:600}
+.persons.on{color:var(--bad)}
+.side{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px;align-self:start;position:sticky;top:76px;max-height:calc(100vh - 96px);overflow:auto}
+.ev-mini{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.ev-mini:last-child{border:0}
+.ev-mini img{width:96px;height:54px;object-fit:cover;border-radius:6px;background:#000}
+.ev-mini small{display:block;color:var(--muted)}
+.empty{padding:40px 20px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:var(--radius)}
+
+/* table */
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+th,td{text-align:left;padding:11px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{color:var(--muted);font-weight:500;font-size:12.5px;background:var(--panel2)}
+tr:last-child td{border-bottom:0}
+td code{color:var(--muted);font-size:12.5px;word-break:break-all}
+
+/* events */
+.ev-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.ev-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;cursor:pointer}
+.ev-card img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;background:#000}
+.ev-card div{padding:8px 10px}
+.ev-card small{color:var(--muted)}
+
+/* forms */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px;max-width:720px;margin-bottom:16px}
+label{display:block;margin:12px 0 5px;color:var(--muted);font-size:13px}
+input,select{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px 11px;font:inherit}
+input:focus,select:focus{outline:none;border-color:var(--accent)}
+input[type=checkbox]{width:auto}
+input[type=range]{padding:0;accent-color:var(--accent)}
+.hint{font-size:12.5px;color:var(--muted);margin-top:4px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+.msg{margin-top:10px;font-size:13px}
+.msg.ok{color:var(--ok)}.msg.bad{color:#ff8b8e}
+
+/* modal */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.65);display:none;align-items:flex-start;justify-content:center;padding:40px 16px;z-index:20;overflow:auto}
+.modal.open{display:flex}
+.modal .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;width:100%;max-width:760px;padding:20px}
+.modal .box.wide{max-width:1100px}
+.modal h3{margin:0 0 6px;font-size:17px}
+.preview{margin-top:12px;max-width:100%;border-radius:8px;display:none}
+.seg{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.seg button{flex:1;min-width:120px}
+.seg button.active{border-color:var(--accent);color:var(--accent)}
+.zone-wrap{margin-top:12px;text-align:center;background:#000;border-radius:8px}
+.zone-stage{position:relative;display:inline-block;line-height:0;user-select:none;max-width:100%}
+.zone-stage img{display:block;max-width:100%;max-height:65vh}
+.zone-stage canvas{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+.lightbox img{max-width:100%;border-radius:8px;display:block}
+
+.toast{position:fixed;right:20px;bottom:20px;background:var(--bad);color:#fff;padding:12px 16px;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.4);z-index:30;display:none;max-width:340px}
+@media (max-width:1000px){.live-wrap{grid-template-columns:1fr}.side{position:static;max-height:none}.grid{grid-template-columns:1fr}.cols{grid-template-columns:1fr}}
+@media (max-width:640px){header{gap:10px;padding:0 12px}.clock{display:none}main{padding:14px}td:nth-child(2),th:nth-child(2){display:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot"></span>CCTV Person Detection</div>
+  <nav>
+    <button data-tab="live" class="active">Live</button>
+    <button data-tab="cams">Cameras</button>
+    <button data-tab="events">Events</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+  <div class="clock" id="clock"></div>
+</header>
+
+<main>
+  <!-- LIVE -->
+  <section class="tab active" id="tab-live">
+    <div class="live-wrap">
+      <div>
+        <div class="row" style="margin-bottom:14px">
+          <h2 style="margin:0">Live View</h2><span class="spacer"></span>
+          <label class="row" style="margin:0;gap:6px;color:var(--muted)"><input type="checkbox" id="soundOn" checked> Alarm sound</label>
+        </div>
+        <div class="grid" id="liveGrid"></div>
+      </div>
+      <aside class="side">
+        <div class="row" style="margin-bottom:6px"><b>Recent events</b><span class="spacer"></span><span class="muted" id="todayCount"></span></div>
+        <div id="recentList"></div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- CAMERAS -->
+  <section class="tab" id="tab-cams">
+    <div class="row" style="margin-bottom:14px"><h2 style="margin:0">Manage Cameras</h2><span class="spacer"></span>
+      <button class="btn primary" onclick="openCamForm()">+ Add Camera</button></div>
+    <div id="camTable"></div>
+  </section>
+
+  <!-- EVENTS -->
+  <section class="tab" id="tab-events">
+    <div class="row" style="margin-bottom:14px">
+      <h2 style="margin:0">Event History</h2><span class="spacer"></span>
+      <select id="fCam" style="width:auto"></select>
+      <input type="date" id="fDate" style="width:auto">
+      <button class="btn" onclick="document.getElementById('fDate').value='';loadEvents(true)">All dates</button>
+    </div>
+    <div class="muted" id="evTotal" style="margin-bottom:10px"></div>
+    <div class="ev-grid" id="evGrid"></div>
+    <div style="text-align:center;margin:18px 0"><button class="btn" id="evMore" onclick="loadEvents(false)">Load more</button></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="tab" id="tab-settings">
+    <h2>Settings</h2>
+    <div class="card">
+      <b>AI Model</b>
+      <div class="hint">The model sets the balance between accuracy and speed. For 1–2 cameras on CPU, "Accurate" runs smoothly.</div>
+      <div class="seg" id="modelSeg">
+        <button class="btn" data-model="yolo26n.pt">Fast<br><small class="muted">nano</small></button>
+        <button class="btn" data-model="yolo26s.pt">Accurate<br><small class="muted">small · recommended</small></button>
+        <button class="btn" data-model="yolo26m.pt">Most accurate<br><small class="muted">medium · needs a strong CPU</small></button>
+      </div>
+      <div class="msg" id="modelMsg"></div>
+    </div>
+    <div class="card">
+      <b>Telegram Notifications</b>
+      <ol class="hint" style="padding-left:18px;margin:8px 0 0">
+        <li>In Telegram, open <b>@BotFather</b> → send <code>/newbot</code> → enter a name, e.g. <i>CCTV Warehouse</i> → enter a username ending in <i>bot</i>, e.g. <i>cctvwarehouse_bot</i>.</li>
+        <li>Copy the <b>token</b> BotFather gives you into the field below.</li>
+        <li>Open the new bot → press <b>START</b> → send any message. For group notifications: add the bot to the group, then send a message in the group.</li>
+        <li>Click <b>Find Chat ID</b> → choose a chat → <b>Save</b> → <b>Send test</b>.</li>
+      </ol>
+      <label>Bot Token</label><input id="tgToken" placeholder="123456789:AA...">
+      <label>Chat ID</label>
+      <div class="row" style="flex-wrap:nowrap"><input id="tgChat" placeholder="click the button, or enter manually"><button class="btn" style="white-space:nowrap" onclick="findChats()">Find Chat ID</button></div>
+      <div id="tgChats" style="margin-top:8px"></div>
+      <div class="row" style="margin-top:14px"><button class="btn primary" onclick="saveTelegram()">Save</button><button class="btn" onclick="testTelegram()">Send test</button></div>
+      <div class="msg" id="tgMsg"></div>
+    </div>
+    <div class="card">
+      <b>Storage</b>
+      <label>Keep event history & photos for (days)</label>
+      <input type="number" id="retention" min="1" max="365" style="max-width:160px">
+      <div class="row" style="margin-top:14px"><button class="btn primary" onclick="saveRetention()">Save</button></div>
+      <div class="msg" id="retMsg"></div>
+    </div>
+  </section>
+</main>
+
+<!-- camera form modal -->
+<div class="modal" id="camModal"><div class="box">
+  <h3 id="camFormTitle">Add Camera</h3>
+  <div class="hint">Enter the video source. Choose the camera type to build the URL automatically.</div>
+  <label>Camera name</label><input id="cName" placeholder="e.g. Back Warehouse">
+  <label>Source type</label>
+  <select id="cType">
+    <option value="webcam">Laptop / USB webcam</option>
+    <option value="hik">Hikvision (camera / NVR)</option>
+    <option value="dahua">Dahua (camera / NVR)</option>
+    <option value="custom">Other RTSP / HTTP URL (manual)</option>
+  </select>
+  <div id="typeWebcam"><label>Webcam number</label><input id="cWebcam" type="number" min="0" value="0"><div class="hint">0 = built-in laptop camera, 1 = second USB camera, etc.</div></div>
+  <div id="typeIp" style="display:none">
+    <div class="cols">
+      <div><label>Camera / NVR IP</label><input id="cIp" placeholder="192.168.1.64"></div>
+      <div><label>RTSP port</label><input id="cPort" value="554"></div>
+      <div><label>Username</label><input id="cUser" value="admin"></div>
+      <div><label>Password</label><input id="cPass" type="password"></div>
+      <div><label>Channel</label><input id="cCh" type="number" min="1" value="1"></div>
+      <div><label>Stream</label><select id="cStream"><option value="sub">Substream (recommended, lighter)</option><option value="main">Main stream (full resolution)</option></select></div>
+    </div>
+  </div>
+  <label>Source URL</label><input id="cSource" placeholder="rtsp://user:pass@192.168.1.64:554/...">
+  <div class="hint">Built automatically from the fields above. Can be edited manually. Special characters in the password (e.g. @) must be written as %40.</div>
+  <div class="row" style="margin-top:10px"><button class="btn" id="btnTest" onclick="testSource()">Test Connection</button><span class="msg" id="testMsg" style="margin:0"></span></div>
+  <img class="preview" id="testImg" alt="">
+  <div class="cols">
+    <div><label>Confidence threshold: <b id="confVal">50%</b></label><input type="range" id="cConf" min="20" max="90" value="50" oninput="confVal.textContent=this.value+'%'"><div class="hint">Higher = fewer false alarms, but some detections may be missed.</div></div>
+    <div><label>Time between notifications (seconds)</label><input type="number" id="cCooldown" min="0" value="30"><div class="hint">Prevents one person from triggering many notifications.</div></div>
+    <div><label>Confirmation (consecutive frames)</label><input type="number" id="cMin" min="1" max="20" value="2"><div class="hint">A person must be detected in N consecutive frames before an event is recorded.</div></div>
+    <div><label>&nbsp;</label>
+      <label class="row" style="gap:8px;margin:6px 0"><input type="checkbox" id="cEnabled" checked> Camera enabled</label>
+      <label class="row" style="gap:8px;margin:6px 0"><input type="checkbox" id="cNotify" checked> Send Telegram notifications</label></div>
+  </div>
+  <div class="row" style="margin-top:18px"><span class="spacer"></span><button class="btn" onclick="closeModal('camModal')">Cancel</button><button class="btn primary" onclick="saveCam()">Save</button></div>
+  <div class="msg bad" id="camErr"></div>
+</div></div>
+
+<!-- zone modal -->
+<div class="modal" id="zoneModal"><div class="box wide">
+  <h3>Detection Zone — <span id="zoneCamName"></span></h3>
+  <div class="hint">Click on the image to add corner points of the area (at least 3 points). A person counts when their <b>feet</b> are inside the zone. An empty zone = the whole camera view is monitored.</div>
+  <div class="zone-wrap"><div class="zone-stage"><img id="zoneImg" alt=""><canvas id="zoneCanvas"></canvas></div></div>
+  <div class="row" style="margin-top:14px">
+    <button class="btn" onclick="zoneUndo()">Undo point</button>
+    <button class="btn" onclick="zonePts=[];drawZone()">Clear zone</button>
+    <button class="btn" onclick="refreshZoneImg()">Refresh image</button>
+    <span class="spacer"></span>
+    <button class="btn" onclick="closeModal('zoneModal')">Cancel</button>
+    <button class="btn primary" onclick="saveZone()">Save zone</button>
+  </div>
+</div></div>
+
+<!-- lightbox -->
+<div class="modal lightbox" id="lightbox" onclick="closeModal('lightbox')"><div class="box wide">
+  <div class="row" style="margin-bottom:10px"><b id="lbTitle"></b><span class="spacer"></span><button class="btn sm">Close</button></div>
+  <img id="lbImg" alt="">
+</div></div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const api = async (url, opt = {}) => {
+  const r = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opt,
+    body: opt.body ? JSON.stringify(opt.body) : undefined });
+  if (!r.ok) { let t = await r.text(); try { const j = JSON.parse(t); t = j.detail ? (typeof j.detail === 'string' ? j.detail : j.detail.map(d => d.msg).join(', ')) : t } catch {} throw new Error(t) }
+  return r.json();
+};
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const maskSrc = s => s.replace(/(\/\/[^:@\/]+:)[^@]+@/, '$1•••@');
+const fmtTime = ts => { const [d, t] = ts.split(' '); const [y, m, dd] = d.split('-'); return `${dd}/${m}/${y} ${t}` };
+
+let cams = [], lastEventId = 0, firstPoll = true;
+
+/* ---- tabs ---- */
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+function showTab(t) {
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+  document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + t));
+  if (t === 'live') renderLive(true);
+  if (t === 'cams') renderCamTable();
+  if (t === 'events') loadEvents(true);
+  if (t === 'settings') loadSettings();
+}
+setInterval(() => $('#clock').textContent = new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'medium' }), 1000);
+
+/* ---- cameras ---- */
+async function loadCams() { cams = await api('/api/cameras'); }
+
+function statusBadge(c) {
+  if (!c.enabled) return '<span class="badge">Disabled</span>';
+  const s = c.status || {};
+  if (s.connected) return '<span class="badge ok">Connected</span>';
+  return `<span class="badge bad" title="${esc(s.error)}">Disconnected</span>`;
+}
+
+function renderLive(rebuild) {
+  const grid = $('#liveGrid');
+  const active = cams.filter(c => c.enabled);
+  if (!active.length) { grid.innerHTML = `<div class="empty">No active cameras yet.<br><br><button class="btn primary" onclick="showTab('cams');openCamForm()">+ Add Camera</button></div>`; return; }
+  if (rebuild || grid.dataset.ids !== active.map(c => c.id).join(',')) {
+    grid.dataset.ids = active.map(c => c.id).join(',');
+    grid.innerHTML = active.map(c => `
+      <div class="tile" id="tile-${c.id}">
+        <div class="bar"><b>${esc(c.name)}</b><span id="st-${c.id}">${statusBadge(c)}</span><span class="persons" id="pp-${c.id}"></span></div>
+        <img src="/api/cameras/${c.id}/stream?t=${Date.now()}" alt="${esc(c.name)}">
+        <div class="foot" id="ft-${c.id}"></div>
+      </div>`).join('');
+  }
+  active.forEach(c => {
+    const s = c.status || {};
+    $('#st-' + c.id).innerHTML = statusBadge(c);
+    const pp = $('#pp-' + c.id);
+    pp.textContent = s.connected ? `${s.persons_now || 0} ${(s.persons_now || 0) === 1 ? 'person' : 'people'}` : '';
+    pp.classList.toggle('on', (s.persons_now || 0) > 0);
+    $('#tile-' + c.id).classList.toggle('alert', (s.persons_now || 0) > 0);
+    const aiErr = s.connected && !s.model && s.error;
+    $('#ft-' + c.id).innerHTML = !s.connected
+      ? `<span style="color:#ff8b8e">${esc(s.error || '')}</span>`
+      : aiErr
+        ? `<span style="color:#ff8b8e">⚠ ${esc(s.error)}</span>`
+        : `<span>Camera ${s.read_fps} fps</span><span>AI ${s.det_fps} fps</span><span>${s.model ? esc(s.model.replace('.pt', '')) : 'loading AI model…'}</span><span>${c.zone.length >= 3 ? 'Zone active' : 'Whole view'}</span>`;
+  });
+}
+
+function renderCamTable() {
+  if (!cams.length) { $('#camTable').innerHTML = '<div class="empty">No cameras yet. Click <b>+ Add Camera</b>. For a quick test, choose "Laptop / USB webcam".</div>'; return; }
+  $('#camTable').innerHTML = `<table><thead><tr><th>Name</th><th>Source</th><th>Status</th><th>Zone</th><th style="text-align:right">Actions</th></tr></thead><tbody>
+    ${cams.map(c => `<tr>
+      <td><b>${esc(c.name)}</b><br><small class="muted">Threshold ${Math.round(c.conf * 100)}% · interval ${c.cooldown}s</small></td>
+      <td><code>${esc(maskSrc(c.source))}</code></td>
+      <td>${statusBadge(c)}</td>
+      <td>${c.zone.length >= 3 ? c.zone.length + ' points' : '<span class="muted">Whole view</span>'}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn sm" onclick="openZone(${c.id})" ${c.enabled ? '' : 'disabled'}>Zone</button>
+        <button class="btn sm" onclick="openCamForm(${c.id})">Edit</button>
+        <button class="btn sm danger" onclick="delCam(${c.id})">Delete</button></td></tr>`).join('')}
+  </tbody></table>`;
+}
+
+/* ---- camera form ---- */
+let editId = null;
+function buildSource() {
+  const t = $('#cType').value;
+  if (t === 'webcam') { $('#cSource').value = String($('#cWebcam').value || 0); return; }
+  if (t === 'custom') return;
+  const ip = $('#cIp').value.trim(), port = $('#cPort').value.trim() || '554';
+  const u = encodeURIComponent($('#cUser').value.trim()), p = encodeURIComponent($('#cPass').value);
+  const ch = parseInt($('#cCh').value || '1'), sub = $('#cStream').value === 'sub';
+  if (!ip) return;
+  const auth = u ? `${u}:${p}@` : '';
+  $('#cSource').value = t === 'hik'
+    ? `rtsp://${auth}${ip}:${port}/Streaming/Channels/${ch}0${sub ? 2 : 1}`
+    : `rtsp://${auth}${ip}:${port}/cam/realmonitor?channel=${ch}&subtype=${sub ? 1 : 0}`;
+}
+function syncType() {
+  const t = $('#cType').value;
+  $('#typeWebcam').style.display = t === 'webcam' ? '' : 'none';
+  $('#typeIp').style.display = (t === 'hik' || t === 'dahua') ? '' : 'none';
+  buildSource();
+}
+$('#cType').onchange = syncType;
+['#cWebcam', '#cIp', '#cPort', '#cUser', '#cPass', '#cCh', '#cStream'].forEach(s => $(s).addEventListener('input', buildSource));
+
+function openCamForm(id) {
+  editId = id || null;
+  const c = id ? cams.find(x => x.id === id) : null;
+  $('#camFormTitle').textContent = c ? 'Edit Camera' : 'Add Camera';
+  $('#cName').value = c ? c.name : (cams.length ? '' : 'Laptop Camera');
+  $('#cIp').value = ''; $('#cPass').value = '';
+  if (c) {
+    const s = c.source;
+    $('#cType').value = /^\d+$/.test(s) ? 'webcam' : 'custom';
+    if (/^\d+$/.test(s)) $('#cWebcam').value = s;
+    syncType(); $('#cSource').value = s;
+  } else { $('#cType').value = 'webcam'; $('#cWebcam').value = 0; syncType(); }
+  $('#cConf').value = Math.round((c ? c.conf : 0.5) * 100); $('#confVal').textContent = $('#cConf').value + '%';
+  $('#cCooldown').value = c ? c.cooldown : 30;
+  $('#cMin').value = c ? c.min_frames : 2;
+  $('#cEnabled').checked = c ? c.enabled : true;
+  $('#cNotify').checked = c ? c.notify : true;
+  $('#testMsg').textContent = ''; $('#testImg').style.display = 'none'; $('#camErr').textContent = '';
+  openModal('camModal');
+}
+
+async function testSource() {
+  const src = $('#cSource').value.trim();
+  if (!src) { $('#testMsg').className = 'msg bad'; $('#testMsg').textContent = 'Enter a source first.'; return; }
+  $('#btnTest').disabled = true; $('#testMsg').className = 'msg'; $('#testMsg').textContent = 'Connecting…';
+  $('#testImg').style.display = 'none';
+  try {
+    const r = await api('/api/test-source', { method: 'POST', body: { source: src } });
+    $('#testMsg').className = 'msg ' + (r.ok ? 'ok' : 'bad'); $('#testMsg').textContent = r.message;
+    if (r.image) { $('#testImg').src = r.image; $('#testImg').style.display = 'block'; }
+  } catch (e) { $('#testMsg').className = 'msg bad'; $('#testMsg').textContent = e.message; }
+  $('#btnTest').disabled = false;
+}
+
+async function saveCam() {
+  const body = {
+    name: $('#cName').value.trim(), source: $('#cSource').value.trim(),
+    conf: $('#cConf').value / 100, cooldown: +$('#cCooldown').value, min_frames: +$('#cMin').value,
+    enabled: $('#cEnabled').checked, notify: $('#cNotify').checked,
+  };
+  if (!body.name || !body.source) { $('#camErr').textContent = 'Name and source are required.'; return; }
+  try {
+    if (editId) await api('/api/cameras/' + editId, { method: 'PATCH', body });
+    else await api('/api/cameras', { method: 'POST', body });
+    closeModal('camModal'); await refresh(true);
+  } catch (e) { $('#camErr').textContent = e.message; }
+}
+
+async function delCam(id) {
+  const c = cams.find(x => x.id === id);
+  if (!confirm(`Delete camera "${c.name}"? Its event history will be kept.`)) return;
+  await api('/api/cameras/' + id, { method: 'DELETE' }); await refresh(true);
+}
+
+/* ---- zone ---- */
+let zoneId = null, zonePts = [];
+const zc = $('#zoneCanvas'), zctx = zc.getContext('2d');
+function openZone(id) {
+  zoneId = id; const c = cams.find(x => x.id === id);
+  $('#zoneCamName').textContent = c.name; zonePts = c.zone.map(p => [...p]);
+  openModal('zoneModal'); refreshZoneImg();
+}
+function refreshZoneImg() { const img = $('#zoneImg'); img.onload = drawZone; img.src = `/api/cameras/${zoneId}/frame.jpg?t=${Date.now()}`; }
+function drawZone() {
+  const r = zc.getBoundingClientRect(); zc.width = r.width; zc.height = r.height;
+  zctx.clearRect(0, 0, zc.width, zc.height); if (!zonePts.length) return;
+  const pts = zonePts.map(p => [p[0] * zc.width, p[1] * zc.height]);
+  zctx.beginPath(); pts.forEach((p, i) => i ? zctx.lineTo(...p) : zctx.moveTo(...p));
+  if (pts.length >= 3) { zctx.closePath(); zctx.fillStyle = 'rgba(255,140,26,.22)'; zctx.fill(); }
+  zctx.strokeStyle = '#ff8c1a'; zctx.lineWidth = 2; zctx.stroke();
+  pts.forEach(p => { zctx.beginPath(); zctx.arc(p[0], p[1], 5, 0, 7); zctx.fillStyle = '#ff8c1a'; zctx.fill(); });
+}
+zc.onclick = e => { const r = zc.getBoundingClientRect(); zonePts.push([+((e.clientX - r.left) / r.width).toFixed(4), +((e.clientY - r.top) / r.height).toFixed(4)]); drawZone(); };
+function zoneUndo() { zonePts.pop(); drawZone(); }
+window.addEventListener('resize', () => $('#zoneModal').classList.contains('open') && drawZone());
+async function saveZone() {
+  if (zonePts.length && zonePts.length < 3) { alert('A zone needs at least 3 points, or clear it to monitor the whole view.'); return; }
+  await api('/api/cameras/' + zoneId, { method: 'PATCH', body: { zone: zonePts } });
+  closeModal('zoneModal'); await refresh(false);
+}
+
+/* ---- events ---- */
+let evOffset = 0;
+async function loadEvents(reset) {
+  if (reset) { evOffset = 0; $('#evGrid').innerHTML = ''; }
+  const sel = $('#fCam'), cur = sel.value;
+  sel.innerHTML = '<option value="">All cameras</option>' + cams.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  sel.value = cur;
+  const q = new URLSearchParams({ limit: 48, offset: evOffset });
+  if (sel.value) q.set('camera_id', sel.value);
+  if ($('#fDate').value) q.set('date', $('#fDate').value);
+  const r = await api('/api/events?' + q);
+  evOffset += r.items.length;
+  $('#evTotal').textContent = `${r.total} event${r.total === 1 ? '' : 's'}`;
+  $('#evGrid').insertAdjacentHTML('beforeend', r.items.map(evCard).join(''));
+  if (!r.total) $('#evGrid').innerHTML = '<div class="empty" style="grid-column:1/-1">No events yet.</div>';
+  $('#evMore').style.display = evOffset < r.total ? '' : 'none';
+}
+$('#fCam').onchange = () => loadEvents(true); $('#fDate').onchange = () => loadEvents(true);
+const evCard = e => `<div class="ev-card" onclick="lightbox('/snapshots/${e.snapshot}','${esc(e.camera_name)} — ${fmtTime(e.ts)}')">
+  <img loading="lazy" src="/snapshots/${e.snapshot}" alt=""><div><b>${esc(e.camera_name)}</b><br><small>${fmtTime(e.ts)} · ${e.persons} ${e.persons === 1 ? 'person' : 'people'} · ${Math.round(e.max_conf * 100)}%</small></div></div>`;
+const evMini = e => `<div class="ev-mini" onclick="lightbox('/snapshots/${e.snapshot}','${esc(e.camera_name)} — ${fmtTime(e.ts)}')">
+  <img src="/snapshots/${e.snapshot}" alt=""><div><b>${esc(e.camera_name)}</b><small>${fmtTime(e.ts)}</small><small>${e.persons} ${e.persons === 1 ? 'person' : 'people'} · ${Math.round(e.max_conf * 100)}%</small></div></div>`;
+function lightbox(src, title) { $('#lbImg').src = src; $('#lbTitle').textContent = title; openModal('lightbox'); }
+
+async function pollEvents() {
+  const today = new Date().toLocaleDateString('sv-SE');
+  const r = await api('/api/events?limit=15');
+  $('#recentList').innerHTML = r.items.length ? r.items.map(evMini).join('') : '<div class="muted" style="padding:10px 0">No events yet.</div>';
+  const t = await api('/api/events?limit=1&date=' + today);
+  $('#todayCount').textContent = `Today: ${t.total}`;
+  const newest = r.items[0]?.id || 0;
+  if (!firstPoll && newest > lastEventId) {
+    const e = r.items[0];
+    toast(`🚨 Person detected at ${e.camera_name} (${e.ts.split(' ')[1]})`);
+    if ($('#soundOn').checked) beep();
+  }
+  lastEventId = Math.max(lastEventId, newest); firstPoll = false;
+}
+
+/* ---- settings ---- */
+async function loadSettings() {
+  const s = await api('/api/settings');
+  document.querySelectorAll('#modelSeg button').forEach(b => b.classList.toggle('active', b.dataset.model === s.model));
+  $('#modelMsg').className = 'msg ' + (s.model_error ? 'bad' : 'ok');
+  $('#modelMsg').textContent = s.model_error || (s.model_loaded === s.model ? `Active model: ${s.model_loaded}` : `Loading ${s.model}…`);
+  $('#tgToken').value = s.telegram_token; $('#tgChat').value = s.telegram_chat_id; $('#retention').value = s.retention_days;
+}
+document.querySelectorAll('#modelSeg button').forEach(b => b.onclick = async () => {
+  await api('/api/settings', { method: 'POST', body: { model: b.dataset.model } });
+  $('#modelMsg').className = 'msg'; $('#modelMsg').textContent = `Loading ${b.dataset.model}… (the first time, the model will be downloaded)`;
+  document.querySelectorAll('#modelSeg button').forEach(x => x.classList.toggle('active', x === b));
+  setTimeout(loadSettings, 5000);
+});
+async function saveTelegram() {
+  await api('/api/settings', { method: 'POST', body: { telegram_token: $('#tgToken').value.trim(), telegram_chat_id: $('#tgChat').value.trim() } });
+  $('#tgMsg').className = 'msg ok'; $('#tgMsg').textContent = 'Saved.';
+}
+async function findChats() {
+  const box = $('#tgChats');
+  box.innerHTML = '<div class="msg">Searching…</div>';
+  try {
+    const r = await api('/api/settings/telegram-chats', { method: 'POST', body: { token: $('#tgToken').value } });
+    box.innerHTML = `<div class="msg ${r.ok ? 'ok' : 'bad'}">${esc(r.message)}</div>` +
+      r.chats.map(c => `<button class="btn sm" style="margin:6px 6px 0 0" onclick="pickChat('${esc(c.id)}')">
+        ${c.type === 'private' ? '👤' : '👥'} ${esc(c.name || c.id)} <span class="muted">(${esc(c.id)})</span></button>`).join('');
+    if (r.chats.length === 1) pickChat(r.chats[0].id);
+  } catch (e) { box.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
+}
+function pickChat(id) {
+  $('#tgChat').value = id;
+  $('#tgMsg').className = 'msg ok'; $('#tgMsg').textContent = `Chat ID ${id} selected. Click Save, then Send test.`;
+}
+async function testTelegram() {
+  await saveTelegram(); $('#tgMsg').className = 'msg'; $('#tgMsg').textContent = 'Sending…';
+  const r = await api('/api/settings/test-telegram', { method: 'POST' });
+  $('#tgMsg').className = 'msg ' + (r.ok ? 'ok' : 'bad'); $('#tgMsg').textContent = r.message;
+}
+async function saveRetention() {
+  await api('/api/settings', { method: 'POST', body: { retention_days: +$('#retention').value } });
+  $('#retMsg').className = 'msg ok'; $('#retMsg').textContent = 'Saved.';
+}
+
+/* ---- util ---- */
+function openModal(id) { $('#' + id).classList.add('open'); }
+function closeModal(id) { $('#' + id).classList.remove('open'); }
+document.querySelectorAll('.modal .box').forEach(b => b.addEventListener('click', e => { if (!b.closest('#lightbox')) e.stopPropagation(); }));
+let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', 6000); }
+let actx; function beep() {
+  try { actx = actx || new AudioContext(); [0, .25].forEach(d => { const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.value = 880; o.connect(g); g.connect(actx.destination); g.gain.setValueAtTime(.15, actx.currentTime + d);
+    o.start(actx.currentTime + d); o.stop(actx.currentTime + d + .15); }); } catch {}
+}
+
+async function refresh(rebuild) {
+  try { await loadCams(); } catch { return; }
+  if ($('#tab-live').classList.contains('active')) renderLive(rebuild);
+  if ($('#tab-cams').classList.contains('active')) renderCamTable();
+}
+(async () => {
+  await refresh(true);
+  if (!cams.length) { showTab('cams'); }
+  pollEvents(); setInterval(() => { refresh(false); pollEvents().catch(() => {}); }, 2500);
+})();
+</script>
+</body>
+</html>
